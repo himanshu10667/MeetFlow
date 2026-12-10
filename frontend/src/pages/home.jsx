@@ -1,178 +1,329 @@
-import React, { useContext, useState } from "react";
-import withAuth from "../utils/withAuth";
+import { useContext, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import {
+  Video,
+  VideoIcon,
+  Clock3,
+  LogOut,
+  ArrowRight,
+  Plus,
+  History,
+  Users,
+  Copy,
+  Check,
+  LoaderCircle,
+  CalendarDays,
+  Link2,
+} from "lucide-react";
+
+import { AuthContext } from "../contexts/AuthContext.jsx";
+import withAuth from "../utils/withAuth.jsx";
 import "../App.css";
-import logo from "../assets/logo.png";
-import { TextField } from "@mui/material";
-import RestoreIcon from '@mui/icons-material/Restore';
-import Button from '@mui/material/Button';
-import { AuthContext } from "../contexts/AuthContext";
-import VideoCallIcon from '@mui/icons-material/VideoCall';
-import LogoutIcon from '@mui/icons-material/Logout';
 
-function HomeComponent() {
+export function HomeComponent() {
+  const navigate = useNavigate();
+  const { addToUserHistory, getHistoryOfuser } = useContext(AuthContext);
 
-        let navigate = useNavigate();
-        const [meetingCode, setMeetingCode] = useState("");
+  const [meetingCode, setMeetingCode] = useState("");
+  const [meetings, setMeetings] = useState([]);
+  const [loadingHistory, setLoadingHistory] = useState(true);
+  const [joining, setJoining] = useState(false);
+  const [error, setError] = useState("");
+  const [copiedCode, setCopiedCode] = useState("");
 
-        const {addToUserHistory} = useContext(AuthContext);
-        let handleJoinVideoCall = async () => {
-            await addToUserHistory(meetingCode);
-            navigate(`/${meetingCode}`)
+  useEffect(() => {
+    let active = true;
+
+    const fetchHistory = async () => {
+      try {
+        const history = await getHistoryOfuser();
+
+        if (active) {
+          setMeetings(Array.isArray(history) ? history : []);
         }
+      } catch {
+        if (active) {
+          setMeetings([]);
+        }
+      } finally {
+        if (active) {
+          setLoadingHistory(false);
+        }
+      }
+    };
 
-    return (
-        <div className="homePageContainer">
+    fetchHistory();
 
-            {/* Navigation Bar */}
-            <nav className="homeNavBar">
-                <div className="homeNavBrand">
-                    <h2>Let's Connect</h2>
-                </div>
+    return () => {
+      active = false;
+    };
+  }, [getHistoryOfuser]);
 
-                <div className="homeNavActions">
-                    <Button
-                        onClick={() => navigate("/history")}
-                        variant="contained"
-                        startIcon={<RestoreIcon />}
-                        sx={{
-                            background: 'linear-gradient(135deg, #00b4d8 0%, #0077b6 100%)',
-                            color: '#fff',
-                            borderRadius: '12px',
-                            textTransform: 'none',
-                            fontWeight: 600,
-                            fontSize: '1rem',
-                            padding: '10px 24px',
-                            boxShadow: '0 4px 18px rgba(0, 180, 216, 0.3)',
-                            transition: 'all 0.3s ease',
-                            '&:hover': {
-                                background: 'linear-gradient(135deg, #0096c7 0%, #005f8a 100%)',
-                                transform: 'translateY(-2px)',
-                                boxShadow: '0 6px 24px rgba(0, 180, 216, 0.45)',
-                            },
-                        }}
-                    >
-                        History
-                    </Button>
-                    
-                    <Button
-                        onClick={() => {
-                            localStorage.removeItem("token");
-                            navigate("/auth");
-                        }}
-                        variant="contained"
-                        startIcon={<LogoutIcon />}
-                        sx={{
-                            background: 'linear-gradient(135deg, #ff5e62 0%, #d63031 100%)',
-                            color: '#fff',
-                            borderRadius: '12px',
-                            textTransform: 'none',
-                            fontWeight: 600,
-                            fontSize: '1rem',
-                            padding: '10px 24px',
-                            boxShadow: '0 4px 18px rgba(255, 94, 98, 0.3)',
-                            transition: 'all 0.3s ease',
-                            '&:hover': {
-                                background: 'linear-gradient(135deg, #e64c50 0%, #b52828 100%)',
-                                transform: 'translateY(-2px)',
-                                boxShadow: '0 6px 24px rgba(255, 94, 98, 0.45)',
-                            },
-                        }}
-                    >
-                        Logout
-                    </Button>
-                </div>
-            </nav>
+  const openMeeting = async (code) => {
+    const cleanCode = code.trim();
 
-            {/* Main Content */}
-            <div className="homeMainContent">
+    if (!cleanCode) {
+      setError("Enter a meeting code to continue.");
+      return;
+    }
 
-                {/* Left Panel — Text & Join Form */}
-                <div className="homeLeftPanel">
-                    <div className="homeHeroContent">
-                        <h1>
-                            <span className="homeHighlight">Video calls</span> with
-                            <br />friends & family
-                        </h1>
-                        <p className="homeSubtext">
-                            Start or join a meeting instantly. Stay connected with the people who matter most — anywhere, anytime.
-                        </p>
+    setError("");
+    setJoining(true);
 
-                        <div className="homeJoinForm">
-                            <TextField
-                                onChange={e => setMeetingCode(e.target.value)}
-                                id="meeting-code-input"
-                                placeholder="Enter meeting code"
-                                variant="outlined"
-                                fullWidth
-                                sx={{
-                                    flex: 1,
-                                    '& .MuiOutlinedInput-root': {
-                                        backgroundColor: 'rgba(255,255,255,0.05)',
-                                        borderRadius: '14px',
-                                        color: '#fff',
-                                        fontSize: '1rem',
-                                        transition: 'all 0.3s ease',
-                                        '& fieldset': {
-                                            borderColor: 'rgba(255,255,255,0.12)',
-                                            transition: 'border-color 0.3s ease',
-                                        },
-                                        '&:hover fieldset': {
-                                            borderColor: 'rgba(255,152,57,0.4)',
-                                        },
-                                        '&.Mui-focused fieldset': {
-                                            borderColor: '#FF9839',
-                                            boxShadow: '0 0 0 3px rgba(255,152,57,0.1)',
-                                        },
-                                    },
-                                    '& .MuiInputBase-input': {
-                                        padding: '14px 18px',
-                                        '&::placeholder': {
-                                            color: 'rgba(255,255,255,0.35)',
-                                            opacity: 1,
-                                        },
-                                    },
-                                    '& .MuiInputLabel-root': {
-                                        color: 'rgba(255,255,255,0.5)',
-                                    },
-                                }}
-                            />
-                            <Button
-                                onClick={handleJoinVideoCall}
-                                variant="contained"
-                                startIcon={<VideoCallIcon />}
-                                sx={{
-                                    background: 'linear-gradient(135deg, #FF9839 0%, #ff5e62 100%)',
-                                    color: '#fff',
-                                    fontWeight: 600,
-                                    fontSize: '1rem',
-                                    padding: '12px 32px',
-                                    borderRadius: '14px',
-                                    textTransform: 'none',
-                                    boxShadow: '0 8px 25px rgba(255,152,57,0.3)',
-                                    transition: 'all 0.3s ease',
-                                    whiteSpace: 'nowrap',
-                                    '&:hover': {
-                                        background: 'linear-gradient(135deg, #e68933 0%, #e65050 100%)',
-                                        transform: 'translateY(-2px)',
-                                        boxShadow: '0 12px 35px rgba(255,152,57,0.4)',
-                                    },
-                                }}
-                            >
-                                Join
-                            </Button>
-                        </div>
-                    </div>
-                </div>
+    try {
+      await addToUserHistory(cleanCode);
+      navigate(`/${encodeURIComponent(cleanCode)}`);
+    } catch (err) {
+      setError(
+        err.response?.data?.message ||
+        "Unable to join right now. Please try again."
+      );
+    } finally {
+      setJoining(false);
+    }
+  };
 
-                {/* Right Panel — Image */}
-                <div className="homeRightPanel">
-                    <img src={logo} alt="Video conferencing illustration" />
-                </div>
+  const createMeeting = async () => {
+    const code = `MF-${crypto.randomUUID().replaceAll("-", "").slice(0, 10).toUpperCase()}`;
+    await openMeeting(code);
+  };
 
+  const formatDate = (value) => {
+    if (!value) return "Date unavailable";
+
+    const date = new Date(value);
+
+    if (Number.isNaN(date.getTime())) return "Date unavailable";
+
+    return new Intl.DateTimeFormat("en-IN", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+    }).format(date);
+  };
+
+  const copyMeetingCode = async (code) => {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopiedCode(code);
+      window.setTimeout(() => setCopiedCode(""), 1800);
+    } catch {
+      setError("Could not copy the meeting code.");
+    }
+  };
+
+  const logout = () => {
+    localStorage.removeItem("token");
+    navigate("/auth?mode=login", { replace: true });
+  };
+
+  const recentMeetings = meetings.slice(0, 4);
+
+  return (
+    <main className="mf-dashboard">
+      <header className="mf-dashboard-nav">
+        <a href="/" className="mf-brand" aria-label="MeetFlow home">
+          <span className="mf-brand-icon">
+            <Video size={21} strokeWidth={2.3} />
+          </span>
+          <span>meet<span>flow</span></span>
+        </a>
+
+        <nav className="mf-dashboard-nav-actions">
+          <button
+            className="mf-dashboard-history-link"
+            onClick={() => navigate("/history")}
+          >
+            <History size={17} />
+            Meeting history
+          </button>
+
+          <button className="mf-dashboard-logout" onClick={logout}>
+            <LogOut size={17} />
+            <span>Log out</span>
+          </button>
+        </nav>
+      </header>
+
+      <div className="mf-dashboard-content">
+        <section className="mf-dashboard-welcome">
+          <div>
+            <div className="mf-dashboard-eyebrow">
+              <span />
+              YOUR MEETING SPACE
             </div>
-        </div>
-    )
+
+            <h1>
+              Let's make something
+              <br />
+              <span>happen today.</span>
+            </h1>
+
+            <p>
+              Start a conversation, bring your team together,
+              or jump back into a recent meeting.
+            </p>
+          </div>
+
+          <div className="mf-dashboard-welcome-icon">
+            <Users size={36} />
+          </div>
+        </section>
+
+        <section className="mf-dashboard-actions">
+          <article className="mf-dashboard-create">
+            <div className="mf-dashboard-action-icon">
+              <VideoIcon size={23} />
+            </div>
+
+            <div>
+              <span className="mf-dashboard-card-label">START SOMETHING NEW</span>
+              <h2>Create a meeting</h2>
+              <p>
+                Start a new meeting and invite others to join you.
+              </p>
+            </div>
+
+            <button
+              className="mf-dashboard-primary"
+              onClick={createMeeting}
+              disabled={joining}
+            >
+              {joining ? (
+                <LoaderCircle size={18} className="mf-dashboard-spinner" />
+              ) : (
+                <Plus size={19} />
+              )}
+              Create new meeting
+              <ArrowRight size={17} />
+            </button>
+          </article>
+
+          <article className="mf-dashboard-join">
+            <div className="mf-dashboard-action-icon secondary">
+              <Link2 size={22} />
+            </div>
+
+            <div>
+              <span className="mf-dashboard-card-label">HAVE A MEETING CODE?</span>
+              <h2>Join a meeting</h2>
+              <p>Enter the code shared with you to join a room.</p>
+            </div>
+
+            <form
+              className="mf-dashboard-join-form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                openMeeting(meetingCode);
+              }}
+            >
+              <input
+                type="text"
+                placeholder="Enter meeting code"
+                value={meetingCode}
+                onChange={(event) => setMeetingCode(event.target.value)}
+                aria-label="Meeting code"
+              />
+
+              <button type="submit" disabled={joining}>
+                {joining ? "Joining..." : "Join"}
+                {!joining && <ArrowRight size={17} />}
+              </button>
+            </form>
+          </article>
+        </section>
+
+        {error && (
+          <div className="mf-dashboard-error" role="alert">
+            {error}
+          </div>
+        )}
+
+        <section className="mf-dashboard-recent">
+          <div className="mf-dashboard-section-heading">
+            <div>
+              <span className="mf-dashboard-card-label">PICK UP WHERE YOU LEFT OFF</span>
+              <h2>Recent meetings</h2>
+            </div>
+
+            <button
+              className="mf-dashboard-view-all"
+              onClick={() => navigate("/history")}
+            >
+              View all
+              <ArrowRight size={16} />
+            </button>
+          </div>
+
+          {loadingHistory ? (
+            <div className="mf-dashboard-empty">
+              <LoaderCircle size={24} className="mf-dashboard-spinner" />
+              <p>Loading your meetings...</p>
+            </div>
+          ) : recentMeetings.length > 0 ? (
+            <div className="mf-dashboard-meeting-list">
+              {recentMeetings.map((meeting, index) => (
+                <article
+                  className="mf-dashboard-meeting"
+                  key={meeting._id || `${meeting.meetingCode}-${index}`}
+                >
+                  <div className="mf-dashboard-meeting-icon">
+                    <Video size={20} />
+                  </div>
+
+                  <div className="mf-dashboard-meeting-info">
+                    <strong>{meeting.meetingCode || "Meeting"}</strong>
+                    <span>
+                      <CalendarDays size={13} />
+                      {formatDate(meeting.date)}
+                    </span>
+                  </div>
+
+                  <button
+                    className="mf-dashboard-copy"
+                    onClick={() => copyMeetingCode(meeting.meetingCode)}
+                    aria-label={`Copy ${meeting.meetingCode}`}
+                    title="Copy meeting code"
+                  >
+                    {copiedCode === meeting.meetingCode ? (
+                      <Check size={17} />
+                    ) : (
+                      <Copy size={17} />
+                    )}
+                  </button>
+
+                  <button
+                    className="mf-dashboard-rejoin"
+                    onClick={() => navigate(`/${encodeURIComponent(meeting.meetingCode)}`)}
+                  >
+                    Rejoin
+                    <ArrowRight size={15} />
+                  </button>
+                </article>
+              ))}
+            </div>
+          ) : (
+            <div className="mf-dashboard-empty">
+              <div className="mf-dashboard-empty-icon">
+                <Clock3 size={25} />
+              </div>
+              <h3>No meetings yet</h3>
+              <p>
+                Your recent meetings will show up here.
+                Start your first conversation!
+              </p>
+            </div>
+          )}
+        </section>
+
+        <footer className="mf-dashboard-footer">
+          <span>© {new Date().getFullYear()} MeetFlow</span>
+          <span>Meet better. Work closer.</span>
+        </footer>
+      </div>
+    </main>
+  );
 }
 
-export default withAuth(HomeComponent);
+const AuthenticatedHome = withAuth(HomeComponent);
+export default AuthenticatedHome;
