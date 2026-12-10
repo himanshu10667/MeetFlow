@@ -84,7 +84,21 @@ export function HomeComponent() {
   };
 
   const createMeeting = async () => {
-    const code = `MF-${crypto.randomUUID().replaceAll("-", "").slice(0, 10).toUpperCase()}`;
+    const bytes = new Uint8Array(5);
+
+    if (globalThis.crypto?.getRandomValues) {
+      globalThis.crypto.getRandomValues(bytes);
+    } else {
+      bytes.forEach((_, index) => {
+        bytes[index] = Math.floor(Math.random() * 256);
+      });
+    }
+
+    const randomCode = Array.from(bytes, byte =>
+      byte.toString(16).padStart(2, "0")
+    ).join("").toUpperCase();
+
+    const code = `MF-${randomCode}`;
     await openMeeting(code);
   };
 

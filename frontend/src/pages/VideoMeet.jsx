@@ -1,4 +1,4 @@
-import React, { useRef, useState, useEffect } from "react";
+import React, { useRef, useState, useEffect, useCallback } from "react";
 import { TextField, Button, IconButton, Badge } from "@mui/material";
 import io from "socket.io-client";
 import { useNavigate } from "react-router-dom";
@@ -52,11 +52,25 @@ export default function VideoMeetComponent() {
     let [askForUsername, setaskForUsername] = useState(true); // for guest mode login
     let [username, setUsername] = useState(""); // for guest mode
     let [videos, setVideos] = useState([]);
+    const screenStreamRef = useRef(null);
+    const [localScreenStream, setLocalScreenStream] = useState(null);
 
-    // ASK the browser for permission to use the media devices on mount
-    const getPermissions = async () => {
+    // Keep the socket message handler synchronized with chat visibility.
+    useEffect(() => {
+        showModalRef.current = showModal;
+
+        if (showModal) {
+            setNewMessages(0);
+        }
+    }, [showModal]);
+
+    // Request camera and microphone permissions.
+    const getPermissions = useCallback(async () => {
         try {
-            const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+            const stream = await navigator.mediaDevices.getUserMedia({
+                video: true,
+                audio: true
+            });
 
             setVideoAvailable(true);
             setAudioAvailable(true);
@@ -64,129 +78,129 @@ export default function VideoMeetComponent() {
             setAudio(true);
 
             window.localStream = stream;
+
             if (localVideoRef.current) {
                 localVideoRef.current.srcObject = stream;
             }
 
-            if (navigator.mediaDevices.getDisplayMedia) {
-                setScreenAvailable(true);
-            } else {
-                setScreenAvailable(false);
-            }
+            setScreenAvailable(
+                Boolean(navigator.mediaDevices.getDisplayMedia)
+            );
+
             return stream;
-        } catch (err) {
+        } catch (error) {
             setVideoAvailable(false);
             setAudioAvailable(false);
             setVideo(false);
             setAudio(false);
-            console.log('Media permission denied or device not found:', err);
+
+            console.error(
+                "Media permission denied or device not found:",
+                error
+            );
+            return null;
         }
-    }
+    }, []);
 
     useEffect(() => {
         getPermissions();
-    }, []);
+    }, [getPermissions]);
 
-    // When transitioning from lobby to meeting room, attach stream to the new in-room video element
+    // Attach the existing camera stream to the conference video
+    // after React replaces the lobby preview with the meeting view.
     useEffect(() => {
-        if (!askForUsername && localVideoRef.current && window.localStream) {
-            localVideoRef.current.srcObject = window.localStream;
+        if (askForUsername) return;
+
+        const videoElement = localVideoRef.current;
+        const stream = window.localStream;
+
+        if (videoElement && stream) {
+            videoElement.srcObject = stream;
+            videoElement.play().catch((error) => {
+                console.error("Local video playback failed:", error);
+            });
         }
     }, [askForUsername]);
 
-    useEffect(() => {
-        showModalRef.current = showModal;
-        if (showModal) {
-            setNewMessages(0);
-        }
-    }, [showModal]);
+    // Clean up sockets, peer connections and media when leaving this page.
+useEffect(() => {
+    const videoElement = localVideoRef.current;
 
-    let getUserMediaSuccess = (stream) => {
-        try {
-            window.localStream.getTracks().forEach(track => track.stop());
-        } catch (e) {
-            console.log(e);
+    return () => {
+        if (socketRef.current) {
+            socketRef.current.disconnect();
+            socketRef.current = null;
         }
 
-        window.localStream = stream;
-        localVideoRef.current.srcObject = stream;
-
-        for (let id in connections) { // here id is same as id2 used in socket.on("signal")
-            if (id === socketIdRef.current) continue;
-
-            connections[id].addStream(window.localStream);
-
-            connections[id].createOffer().then((description) => {
-                connections[id].setLocalDescription(description).then(() => {
-                    socketRef.current.emit("signal", id, JSON.stringify({ "sdp": connections[id].localDescription }))
-                }).catch(e => console.log(e));
-            }).catch(e => console.log(e));
-        }
-
-        stream.getTracks().forEach(track => track.onended = () => {
-            setAudio(false);
-            setVideo(false);
-
+        Object.values(connections).forEach((peer) => {
             try {
-                let tracks = localVideoRef.current.srcObject.getTracks();
-                tracks.forEach(track => track.stop());
-            } catch (e) {
-                console.log(e);
+                peer.close();
+            } catch (error) {
+                console.error("Peer cleanup failed:", error);
             }
+        });
+        connections = {};
 
-            // TODO blacksilence
+        const activeStream =
+            window.localStream || videoElement?.srcObject;
 
-            let blackSilence = (...args) => new MediaStream([black(...args), silence()]);
-            window.localStream = blackSilence();
-            localVideoRef.current.srcObject = window.localStream;
+        if (activeStream) {
+            activeStream.getTracks().forEach((track) => track.stop());
+        }
 
-            for (let id in connections) {
-                connections[id].addStream(window.localStream);
+        window.localStream = null;
 
-                connections[id].createOffer().then((description) => {
-                    connections[id].setLocalDescription(description).then(() => {
-                        socketRef.current.emit("signal", id, JSON.stringify({ "sdp": connections[id].localDescription }))
-                    }).catch(e => console.log(e));
-                })
-            }
-        })
-    }
+        if (screenStreamRef.current) {
+            screenStreamRef.current.getTracks().forEach(track => track.stop());
+            screenStreamRef.current = null;
+        }
 
-    let silence = () => {
-        // Reuse a single AudioContext — browsers cap simultaneous instances (typically 6-8)
-        if (!audioCtx || audioCtx.state === 'closed') {
+        if (audioCtx && audioCtx.state !== "closed") {
+            audioCtx.close().catch((error) => {
+                console.error("Audio context cleanup failed:", error);
+            });
+            audioCtx = null;
+        }
+    };
+}, []);
+
+    // Generate a silent audio track when a real microphone is unavailable.
+    const silence = () => {
+        if (!audioCtx || audioCtx.state === "closed") {
             audioCtx = new AudioContext();
         }
-        let oscillator = audioCtx.createOscillator();
-        let dst = oscillator.connect(audioCtx.createMediaStreamDestination());
+
+        const oscillator = audioCtx.createOscillator();
+        const destination = oscillator.connect(
+            audioCtx.createMediaStreamDestination()
+        );
+
         oscillator.start();
         audioCtx.resume();
-        return Object.assign(dst.stream.getAudioTracks()[0], { enabled: false });
-    }
 
+        return Object.assign(
+            destination.stream.getAudioTracks()[0],
+            { enabled: false }
+        );
+    };
 
-    let black = ({ width = 640, height = 480 } = {}) => {
-        let canvas = Object.assign(document.createElement("canvas"), { width, height });
+    // Generate a black video track when a real camera is unavailable.
+    const black = ({ width = 640, height = 480 } = {}) => {
+        const canvas = Object.assign(
+            document.createElement("canvas"),
+            { width, height }
+        );
 
-        canvas.getContext('2d').fillRect(0, 0, width, height);
-        let stream = canvas.captureStream();
+        canvas.getContext("2d").fillRect(0, 0, width, height);
 
-        return Object.assign(stream.getVideoTracks()[0], { enabled: false });
-    }
+        const stream = canvas.captureStream();
 
-    let getUserMedia = () => {
-        if ((video && videoAvailable) || (audio && audioAvailable)) {
-            navigator.mediaDevices.getUserMedia({ video: video, audio: audio }).then(getUserMediaSuccess)
-                .catch((e) => console.log(e));
-        } else {
-            try {
-                let tracks = localVideoRef.current.srcObject.getTracks();
-                tracks.forEach(track => track.stop());
-            } catch (e) {
-                console.log(e);
-            }
-        }
-    }
+        return Object.assign(
+            stream.getVideoTracks()[0],
+            { enabled: false }
+        );
+    };
+
 
     //TODO
     let gotMessageFromServer = (fromId, message) => {
@@ -224,23 +238,53 @@ export default function VideoMeetComponent() {
 
 
     let connectToSocketServer = () => {
-        socketRef.current = io.connect(server_url, { secure: false });
+        socketRef.current = io.connect(server_url);
 
         socketRef.current.on("signal", gotMessageFromServer);
 
         socketRef.current.on("chat-message", addMessage);
 
+        socketRef.current.on("screen-share-stopped", (participantId) => {
+            setVideos(currentVideos => {
+                const updatedVideos = currentVideos.filter(video =>
+                    !(video.socketId === participantId && video.isScreen)
+                );
+
+                videoRef.current = updatedVideos;
+                return updatedVideos;
+            });
+        });
+
         socketRef.current.on("user-left", (id) => {
             setVideos((videos) => videos.filter((video) => video.socketId !== id));
             videoRef.current = videoRef.current.filter((video) => video.socketId !== id);
             if (connections[id]) {
-                try { connections[id].close(); } catch(e) {}
+                try {
+                    connections[id].close();
+                } catch (error) {
+                    console.error("Failed to close peer connection:", error);
+                }
                 delete connections[id];
             }
         });
 
-        socketRef.current.on("user-joined", (id, clients) => {
+        socketRef.current.on("user-joined", (id, clients, participants = {}) => {
+            // Refresh names for participants whose video tiles already exist.
+            setVideos((currentVideos) =>
+                currentVideos.map((video) => ({
+                    ...video,
+                    name: participants[video.socketId] || video.name || "Participant"
+                }))
+            );
+
             clients.forEach((socketListId) => {
+                if (
+                    socketListId === socketRef.current.id ||
+                    connections[socketListId]
+                ) {
+                    return;
+                }
+
                 connections[socketListId] = new RTCPeerConnection(peerConfigConnections);
 
                 connections[socketListId].onicecandidate = (event) => { // it is to establish a direct connection between the two peers
@@ -252,27 +296,31 @@ export default function VideoMeetComponent() {
                 connections[socketListId].onaddstream = (event) => {
                     console.log('onaddstream from', socketListId, event);
 
-                    let videoExists = videoRef.current.find(video => video.socketId === socketListId);
+                    const streamId = event.stream.id;
+                    const videoExists = videoRef.current.some(
+                        video => video.socketId === socketListId &&
+                            video.streamId === streamId
+                    );
 
-                    if (videoExists) {
-                        setVideos(videos => {
-                            const updatedVideos = videos.map(video =>
-                                video.socketId === socketListId ? { ...video, stream: event.stream } : video
-                            );
-                            videoRef.current = updatedVideos;
-                            return updatedVideos;
-                        })
-                    } else {
+                    if (!videoExists) {
+                        // The first stream from a participant is their camera.
+                        // An additional stream is their screen share.
+                        const isScreen = videoRef.current.some(
+                            video => video.socketId === socketListId && !video.isScreen
+                        );
 
-                        let newVideo = {
+                        const newVideo = {
                             socketId: socketListId,
+                            streamId,
+                            isScreen,
+                            name: participants[socketListId] || "Participant",
                             stream: event.stream,
                             autoPlay: true,
                             playsinline: true,
-                        }
+                        };
 
-                        setVideos(videos => {
-                            const updatedVideos = [...videos, newVideo];
+                        setVideos(currentVideos => {
+                            const updatedVideos = [...currentVideos, newVideo];
                             videoRef.current = updatedVideos;
                             return updatedVideos;
                         });
@@ -294,11 +342,6 @@ export default function VideoMeetComponent() {
                 for (let id2 in connections) {
                     if (id2 === socketIdRef.current) continue;
 
-                    try {
-                        connections[id2].addStream(window.localStream);
-                    } catch (e) {
-
-                    }
                     connections[id2].createOffer().then((description) => {
                         connections[id2].setLocalDescription(description)
                             .then(() => {
@@ -312,7 +355,7 @@ export default function VideoMeetComponent() {
 
         socketRef.current.on("connect", () => {
             socketIdRef.current = socketRef.current.id;
-            socketRef.current.emit("join-call", window.location.href);
+            socketRef.current.emit("join-call", window.location.href, username.trim() || "Guest");
         });
     }
 
@@ -354,77 +397,79 @@ export default function VideoMeetComponent() {
         });
     }
 
+    // Share the screen as a separate stream; keep the webcam and microphone active.
     let getDisplayMediaSuccess = (stream) => {
-        try {
-            window.localStream.getTracks().forEach(track => track.stop());
+        screenStreamRef.current = stream;
+        setLocalScreenStream(stream);
 
-        } catch (e) { console.log(e) }
+        const renegotiate = (peer) => {
+            peer.createOffer()
+                .then(description => peer.setLocalDescription(description))
+                .then(() => {
+                    socketRef.current?.emit(
+                        "signal",
+                        peer.__meetflowRemoteId,
+                        JSON.stringify({ sdp: peer.localDescription })
+                    );
+                })
+                .catch(error => console.error("Screen-share negotiation failed:", error));
+        };
 
-        window.localStream = stream;
-        localVideoRef.current.srcObject = stream;
-
-        for (let id in connections) {
+        for (const id in connections) {
             if (id === socketIdRef.current) continue;
 
-            connections[id].addStream(window.localStream);
-            connections[id].createOffer().then((description) => {
-                connections[id].setLocalDescription(description)
-                    .then(() => {
-                        socketRef.current.emit("signal", id, JSON.stringify({ "sdp": connections[id].localDescription }));
-                    }).catch(e => console.log(e));
-
-            }).catch(e => console.log(e));
-
-        }
-        stream.getTracks().forEach(track => track.onended = () => {
-            setScreen(false);
-
             try {
-                let tracks = localVideoRef.current.srcObject.getTracks();
-                tracks.forEach(t => t.stop());
-            } catch (e) {
-                console.log(e);
-            }
-
-            getPermissions().then((camStream) => {
-                const activeStream = camStream || new MediaStream([black(), silence()]);
-                window.localStream = activeStream;
-                if (localVideoRef.current) {
-                    localVideoRef.current.srcObject = activeStream;
-                }
-
-                for (let id in connections) {
-                    if (id === socketIdRef.current) continue;
-                    try {
-                        connections[id].addStream(activeStream);
-                        connections[id].createOffer().then((description) => {
-                            connections[id].setLocalDescription(description).then(() => {
-                                socketRef.current.emit("signal", id, JSON.stringify({ "sdp": connections[id].localDescription }));
-                            }).catch(e => console.log(e));
-                        }).catch(e => console.log(e));
-                    } catch (e) {
-                        console.log(e);
-                    }
-                }
-            });
-        })
-    }
-
-    let getDisplayMedia = () => {
-        if (screen) {
-            if (navigator.mediaDevices.getDisplayMedia) {
-                navigator.mediaDevices.getDisplayMedia({ video: true, audio: true })
-                    .then(getDisplayMediaSuccess)
-                    .then((stream) => { })
-                    .catch((e) => console.log(e));
+                connections[id].__meetflowRemoteId = id;
+                connections[id].addStream(stream);
+                renegotiate(connections[id]);
+            } catch (error) {
+                console.error("Could not share screen with participant:", error);
             }
         }
-    }
+
+        const stopScreenShare = () => {
+            setScreen(false);
+            setLocalScreenStream(null);
+            screenStreamRef.current = null;
+
+            // Explicitly notify everyone that this participant stopped sharing.
+            socketRef.current?.emit("screen-share-stopped");
+
+            for (const id in connections) {
+                if (id === socketIdRef.current) continue;
+
+                try {
+                    connections[id].removeStream(stream);
+                    connections[id].__meetflowRemoteId = id;
+                    renegotiate(connections[id]);
+                } catch (error) {
+                    console.error("Could not stop screen share for participant:", error);
+                }
+            }
+
+            stream.getTracks().forEach(track => {
+                track.onended = null;
+                if (track.readyState !== "ended") track.stop();
+            });
+        };
+
+        stream.getVideoTracks().forEach(track => {
+            track.onended = stopScreenShare;
+        });
+    };
+
+    const getDisplayMediaSuccessRef = useRef(getDisplayMediaSuccess);
+    getDisplayMediaSuccessRef.current = getDisplayMediaSuccess;
 
     useEffect(() => {
-        if (screen !== undefined) {
-            getDisplayMedia();
-        }
+        if (!screen || !navigator.mediaDevices?.getDisplayMedia) return;
+
+        navigator.mediaDevices.getDisplayMedia({ video: true, audio: true })
+            .then((stream) => getDisplayMediaSuccessRef.current(stream))
+            .catch((error) => {
+                console.error("Screen sharing failed:", error);
+                setScreen(false);
+            });
     }, [screen])
 
     let handleScreen = () => {
@@ -444,11 +489,23 @@ export default function VideoMeetComponent() {
         try {
             let tracks = localVideoRef.current.srcObject.getTracks();
             tracks.forEach(track => track.stop());
-        } catch (e) { }
+        } catch (error) {
+            console.error("Failed to stop local media tracks:", error);
+        }
+
+        if (screenStreamRef.current) {
+            screenStreamRef.current.getTracks().forEach(track => track.stop());
+            screenStreamRef.current = null;
+            setLocalScreenStream(null);
+        }
 
         // 2. Close all RTCPeerConnections — stops media flow and frees bandwidth/CPU
         Object.values(connections).forEach(pc => {
-            try { pc.close(); } catch (e) { }
+            try {
+                pc.close();
+            } catch (error) {
+                console.error("Failed to close peer connection:", error);
+            }
         });
         connections = {}; // clear module-level object so stale refs don't persist into next call
 
@@ -486,13 +543,19 @@ export default function VideoMeetComponent() {
                     <div className="lobbyCard">
                         <div className="lobbyHeader">
                             <div className="lobbyIconCircle">
-                                <PersonIcon sx={{ fontSize: '2.2rem', color: '#FF9839' }} />
+                                <PersonIcon sx={{ fontSize: '2.2rem', color: '#8290ff' }} />
                             </div>
                             <h2 className="lobbyTitle">Join Meeting</h2>
                             <p className="lobbySubtext">Enter your display name to continue</p>
                         </div>
 
-                        <div className="lobbyForm">
+                        <form
+                            className="lobbyForm"
+                            onSubmit={(event) => {
+                                event.preventDefault();
+                                if (username.trim()) connect();
+                            }}
+                        >
                             <TextField
                                 id="lobby-username"
                                 placeholder="Your display name"
@@ -511,11 +574,11 @@ export default function VideoMeetComponent() {
                                             transition: 'border-color 0.3s ease',
                                         },
                                         '&:hover fieldset': {
-                                            borderColor: 'rgba(255,152,57,0.4)',
+                                            borderColor: 'rgba(100,121,245,0.4)',
                                         },
                                         '&.Mui-focused fieldset': {
-                                            borderColor: '#FF9839',
-                                            boxShadow: '0 0 0 3px rgba(255,152,57,0.1)',
+                                            borderColor: '#8290ff',
+                                            boxShadow: '0 0 0 3px rgba(100,121,245,0.1)',
                                         },
                                     },
                                     '& .MuiInputBase-input': {
@@ -528,36 +591,36 @@ export default function VideoMeetComponent() {
                                 }}
                             />
                             <Button
+                                type="submit"
                                 variant="contained"
-                                onClick={connect}
                                 fullWidth
                                 sx={{
-                                    background: 'linear-gradient(135deg, #FF9839 0%, #ff5e62 100%)',
+                                    background: 'linear-gradient(135deg, #6479f5 0%, #9875f5 100%)',
                                     color: '#fff',
                                     fontWeight: 600,
                                     fontSize: '1.05rem',
                                     padding: '14px',
                                     borderRadius: '14px',
                                     textTransform: 'none',
-                                    boxShadow: '0 8px 25px rgba(255,152,57,0.3)',
+                                    boxShadow: '0 8px 25px rgba(100,121,245,0.3)',
                                     transition: 'all 0.3s ease',
                                     '&:hover': {
-                                        background: 'linear-gradient(135deg, #e68933 0%, #e65050 100%)',
+                                        background: 'linear-gradient(135deg, #566ce8 0%, #8060df 100%)',
                                         transform: 'translateY(-2px)',
-                                        boxShadow: '0 12px 35px rgba(255,152,57,0.4)',
+                                        boxShadow: '0 12px 35px rgba(100,121,245,0.4)',
                                     },
                                 }}
                             >
                                 Connect
                             </Button>
-                        </div>
+                        </form>
 
                         <div className="lobbyVideoPreview">
                             <video ref={localVideoRef} autoPlay muted></video>
                         </div>
                     </div>
                 </div> :
-                <div className={styles.meetVideoContainer}>
+                <div className={`${styles.meetVideoContainer} ${showModal ? styles.chatOpen : ""}`}>
 
                     {showModal ? <div className={styles.chatRoom}>
                         <div className={styles.chatContainer}>
@@ -581,7 +644,7 @@ export default function VideoMeetComponent() {
                                     onClick={() => { setModal(false); }}
                                     sx={{
                                         color: 'rgba(255,255,255,0.5)',
-                                        '&:hover': { color: '#ff5e62', background: 'rgba(255,94,98,0.1)' },
+                                        '&:hover': { color: '#aab3ff', background: 'rgba(100,121,245,0.12)' },
                                     }}
                                     size="small"
                                 >
@@ -602,7 +665,7 @@ export default function VideoMeetComponent() {
                                             <p style={{
                                                 fontWeight: 600,
                                                 fontSize: '0.85rem',
-                                                color: '#FF9839',
+                                                color: '#8290ff',
                                                 margin: '0 0 4px 0',
                                             }}>{item.sender}</p>
                                             <p style={{
@@ -643,8 +706,8 @@ export default function VideoMeetComponent() {
                                             color: '#fff',
                                             fontSize: '0.9rem',
                                             '& fieldset': { borderColor: 'rgba(255,255,255,0.1)' },
-                                            '&:hover fieldset': { borderColor: 'rgba(255,152,57,0.3)' },
-                                            '&.Mui-focused fieldset': { borderColor: '#FF9839' },
+                                            '&:hover fieldset': { borderColor: 'rgba(100,121,245,0.3)' },
+                                            '&.Mui-focused fieldset': { borderColor: '#8290ff' },
                                         },
                                         '& .MuiInputBase-input::placeholder': {
                                             color: 'rgba(255,255,255,0.3)',
@@ -655,14 +718,14 @@ export default function VideoMeetComponent() {
                                 <IconButton
                                     onClick={sendMessage}
                                     sx={{
-                                        background: 'linear-gradient(135deg, #FF9839, #ff5e62)',
+                                        background: 'linear-gradient(135deg, #6479f5, #9875f5)',
                                         color: '#fff',
                                         borderRadius: '12px',
                                         width: '42px',
                                         height: '42px',
                                         flexShrink: 0,
                                         '&:hover': {
-                                            background: 'linear-gradient(135deg, #e68933, #e65050)',
+                                            background: 'linear-gradient(135deg, #566ce8, #8060df)',
                                         },
                                     }}
                                 >
@@ -727,13 +790,13 @@ export default function VideoMeetComponent() {
                             <IconButton
                                 onClick={handleScreen}
                                 sx={{
-                                    color: screen ? '#FF9839' : '#fff',
-                                    background: screen ? 'rgba(255,152,57,0.15)' : 'rgba(255,255,255,0.08)',
+                                    color: screen ? '#8290ff' : '#fff',
+                                    background: screen ? 'rgba(100,121,245,0.15)' : 'rgba(255,255,255,0.08)',
                                     borderRadius: '14px',
                                     width: '52px',
                                     height: '52px',
                                     transition: 'all 0.2s ease',
-                                    '&:hover': { background: screen ? 'rgba(255,152,57,0.25)' : 'rgba(255,255,255,0.14)' },
+                                    '&:hover': { background: screen ? 'rgba(100,121,245,0.25)' : 'rgba(255,255,255,0.14)' },
                                 }}
                             >
                                 {screen ? <ScreenShare /> : <ScreenShareOff />}
@@ -745,27 +808,27 @@ export default function VideoMeetComponent() {
                             max={99}
                             sx={{
                                 '& .MuiBadge-badge': {
-                                    background: 'linear-gradient(135deg, #FF9839, #ff5e62)',
+                                    background: 'linear-gradient(135deg, #6479f5, #9875f5)',
                                     color: '#fff',
                                     fontWeight: 700,
                                     fontSize: '0.7rem',
                                     minWidth: '20px',
                                     height: '20px',
                                     borderRadius: '10px',
-                                    boxShadow: '0 2px 8px rgba(255,152,57,0.4)',
+                                    boxShadow: '0 2px 8px rgba(100,121,245,0.4)',
                                 },
                             }}
                         >
                             <IconButton
                                 onClick={() => { setModal(!showModal); }}
                                 sx={{
-                                    color: showModal ? '#FF9839' : '#fff',
-                                    background: showModal ? 'rgba(255,152,57,0.15)' : 'rgba(255,255,255,0.08)',
+                                    color: showModal ? '#8290ff' : '#fff',
+                                    background: showModal ? 'rgba(100,121,245,0.15)' : 'rgba(255,255,255,0.08)',
                                     borderRadius: '14px',
                                     width: '52px',
                                     height: '52px',
                                     transition: 'all 0.2s ease',
-                                    '&:hover': { background: showModal ? 'rgba(255,152,57,0.25)' : 'rgba(255,255,255,0.14)' },
+                                    '&:hover': { background: showModal ? 'rgba(100,121,245,0.25)' : 'rgba(255,255,255,0.14)' },
                                 }}
                             >
                                 <ChatIcon />
@@ -773,21 +836,70 @@ export default function VideoMeetComponent() {
                         </Badge>
                     </div>
 
-                    <video className={styles.meetUserVideo} ref={localVideoRef} autoPlay muted></video>
                     <div className={styles.conferenceView}>
-                        {videos.map((video) => (
+                        <div className={styles.videoTile}>
+                            <video
+                                className={styles.localParticipantVideo}
+                                ref={(element) => {
+                                    localVideoRef.current = element;
 
-                            <div key={video.socketId}>
+                                    const stream = window.localStream;
 
+                                    if (element && stream && element.srcObject !== stream) {
+                                        element.srcObject = stream;
+
+                                        element.play().catch((error) => {
+                                            console.error("Local meeting video playback failed:", error);
+                                        });
+                                    }
+                                }}
+                                autoPlay
+                                muted
+                                playsInline
+                            />
+                            <span className={styles.participantLabel}>You · {username.trim() || "Guest"}</span>
+                        </div>
+
+                        {localScreenStream && (
+                            <div className={`${styles.videoTile} ${styles.screenShareTile}`}>
                                 <video
-                                    data-socket={video.socketId}
-                                    ref={ref => {
-                                        if (ref && video.stream) {
-                                            ref.srcObject = video.stream;
+                                    className={styles.screenShareVideo}
+                                    ref={(element) => {
+                                        if (element && element.srcObject !== localScreenStream) {
+                                            element.srcObject = localScreenStream;
                                         }
-                                    }} autoPlay></video>
+                                    }}
+                                    autoPlay
+                                    muted
+                                    playsInline
+                                />
+                                <span className={styles.participantLabel}>You · Screen</span>
                             </div>
+                        )}
 
+                        {videos.map((participant) => (
+                            <div
+                                className={`${styles.videoTile} ${participant.isScreen ? styles.screenShareTile : ""}`}
+                                key={`${participant.socketId}-${participant.streamId}`}
+                            >
+                                <video
+                                    data-socket={participant.socketId}
+                                    ref={(ref) => {
+                                        if (
+                                            ref &&
+                                            participant.stream &&
+                                            ref.srcObject !== participant.stream
+                                        ) {
+                                            ref.srcObject = participant.stream;
+                                        }
+                                    }}
+                                    autoPlay
+                                    playsInline
+                                />
+                                <span className={styles.participantLabel}>
+                                    {participant.name || "Participant"}{participant.isScreen ? " · Screen" : ""}
+                                </span>
+                            </div>
                         ))}
                     </div>
 

@@ -1,11 +1,11 @@
 import { Server } from "socket.io";
 
-let connections = {}
-let messages = {}
-let timeOnline = {}
+const connections = {};
+const messages = {};
+const participantNames = {};
 
 export const connectToSocket = (server) => {
-    const io = new Server(server, { // this is to handle error related to CORS policy as the error will occur to the IO and not the express server
+    const io = new Server(server, {
         cors: {
             origin: "*",
             methods: ["GET", "POST"],
@@ -14,83 +14,132 @@ export const connectToSocket = (server) => {
         }
     });
 
+    const leaveRoom = (socket) => {
+        const room = socket.data.meetflowRoom;
+        if (!room) return;
+
+        const members = connections[room] || [];
+
+        // Notify everyone except the participant who is leaving.
+        io.to(room).emit("user-left", socket.id);
+
+        connections[room] = members.filter(id => id !== socket.id);
+
+        if (participantNames[room]) {
+            delete participantNames[room][socket.id];
+        }
+
+        socket.leave(room);
+        socket.data.meetflowRoom = null;
+
+        if (connections[room].length === 0) {
+            delete connections[room];
+            delete participantNames[room];
+            delete messages[room];
+        }
+    };
+
     io.on("connection", (socket) => {
+        console.log("Socket connected:", socket.id);
 
-        console.log("something connected");
+        socket.on("join-call", (path, displayName) => {
+            if (typeof path !== "string" || !path.trim()) return;
 
-        socket.on("join-call", (path) => {
-            if (connections[path] === undefined) {
-                connections[path] = []
-            }
-            connections[path].push(socket.id)
+            const room = path.trim();
 
-            timeOnline[socket.id] = Date.now();
+            // Ignore duplicate join events for the same room.
+            if (socket.data.meetflowRoom === room) return;
 
-            for (let a = 0; a < connections[path].length; a++) {
-                io.to(connections[path][a]).emit("user-joined", socket.id, connections[path]);
-            }
-
-            if (messages[path] !== undefined) {
-                for (let b = 0; b < messages[path].length; b++) {
-                    socket.emit("chat-message", messages[path][b]['data'], messages[path][b]['sender'], messages[path][b]['socket-id-sender']);
-                }
+            // Leave an earlier room before joining another one.
+            if (socket.data.meetflowRoom) {
+                leaveRoom(socket);
             }
 
-        })
+            if (!connections[room]) {
+                connections[room] = [];
+            }
+
+            if (!participantNames[room]) {
+                participantNames[room] = {};
+            }
+
+            // A socket ID must appear only once in a room.
+            if (connections[room].includes(socket.id)) return;
+
+            const name =
+                typeof displayName === "string" && displayName.trim()
+                    ? displayName.trim().slice(0, 40)
+                    : "Guest";
+
+            connections[room].push(socket.id);
+            participantNames[room][socket.id] = name;
+
+            socket.data.meetflowRoom = room;
+            socket.join(room);
+
+            const clients = [...connections[room]];
+            const participants = { ...participantNames[room] };
+
+            console.log(`Socket ${socket.id} (${name}) joined room. Participants: ${clients.length}`);
+
+            clients.forEach((clientId) => {
+                io.to(clientId).emit(
+                    "user-joined",
+                    socket.id,
+                    clients,
+                    participants
+                );
+            });
+
+            (messages[room] || []).forEach((message) => {
+                socket.emit(
+                    "chat-message",
+                    message.data,
+                    message.sender,
+                    message["socket-id-sender"]
+                );
+            });
+        });
 
         socket.on("signal", (toId, message) => {
-            io.to(toId).emit("signal", socket.id, message);
-        })
+            if (typeof toId === "string" && typeof message === "string") {
+                io.to(toId).emit("signal", socket.id, message);
+            }
+        });
+
+        socket.on("screen-share-stopped", () => {
+            const room = socket.data.meetflowRoom;
+            if (!room) return;
+
+            socket.to(room).emit("screen-share-stopped", socket.id);
+        });
 
         socket.on("chat-message", (data, sender) => {
-            const [matchingRoom, found] = Object.entries(connections).reduce(([room, isFound], [roomKey, roomValue]) => {
+            const room = socket.data.meetflowRoom;
+            if (!room || typeof data !== "string" || !data.trim()) return;
 
-                if (!isFound && roomValue.includes(socket.id)) {
-                    return [roomKey, true];
-                }
+            const message = {
+                sender: typeof sender === "string" ? sender : "Guest",
+                data: data.trim(),
+                "socket-id-sender": socket.id
+            };
 
-                return [room, isFound];
-            }, ["", false]);
+            if (!messages[room]) messages[room] = [];
+            messages[room].push(message);
 
-            if (found === true) {
-                if (messages[matchingRoom] === undefined) {
-                    messages[matchingRoom] = []
-                }
-
-                messages[matchingRoom].push({'sender': sender, 'data': data, 'socket-id-sender': socket.id});
-                console.log("message", matchingRoom, ":", sender, data)
-
-                connections[matchingRoom].forEach((elem) => {
-                    io.to(elem).emit("chat-message", data, sender, socket.id);
-                })
-            }
-        })
+            io.to(room).emit(
+                "chat-message",
+                message.data,
+                message.sender,
+                socket.id
+            );
+        });
 
         socket.on("disconnect", () => {
-
-            var diffTime = Math.abs(timeOnline[socket.id] - Date.now()); // tells how long user was online in milliseconds
-            delete timeOnline[socket.id]; // prevent memory leak — remove entry once socket disconnects
-
-            var key
-            for (const [k, v] of Object.entries(connections)) { // Object.entries() already gives a safe snapshot — no need for deep clone
-                if (v.includes(socket.id)) {
-                    key = k
-                    
-                    for (let a = 0; a < connections[key].length; a++) {
-                        io.to(connections[key][a]).emit("user-left", socket.id)
-                    }
-
-                    var index = connections[key].indexOf(socket.id);
-
-                    connections[key].splice(index, 1);
-                    if (connections[key].length === 0) {
-                        delete connections[key];
-                        delete messages[key];
-                    }
-                }
-            }
-        })
-    })
+            console.log("Socket disconnected:", socket.id);
+            leaveRoom(socket);
+        });
+    });
 
     return io;
-}
+};
