@@ -1,599 +1,405 @@
-# 🎥 Real-Time Video Conferencing Application
+# MeetFlow
 
-A full-stack, real-time video conferencing application built with **React**, **Node.js**, **WebRTC**, **Socket.IO**, and **MongoDB**. It enables users to register, authenticate, create/join video meetings with multiple participants, share screens, and chat in real time — all within a modern, dark-themed responsive UI.
+**Meet better. Work closer.**
 
----
+MeetFlow is a real-time video conferencing web application built with React, Node.js, WebRTC, Socket.IO and MongoDB. It allows users to create and join meeting rooms, communicate through audio and video, share their screens, and exchange messages in real time.
 
-## 📑 Table of Contents
+## Features
 
-- [Features](#-features)
-- [Tech Stack](#-tech-stack)
-- [Architecture Overview](#-architecture-overview)
-- [Project Structure](#-project-structure)
-- [Application Flow](#-application-flow)
-- [WebRTC Signaling Flow](#-webrtc-signaling-flow)
-- [Backend Deep Dive](#-backend-deep-dive)
-- [Frontend Deep Dive](#-frontend-deep-dive)
-- [Database Schema](#-database-schema)
-- [API Endpoints](#-api-endpoints)
-- [Socket.IO Events](#-socketio-events)
-- [Authentication Mechanism](#-authentication-mechanism)
-- [Environment Configuration](#-environment-configuration)
-- [How to Run](#-how-to-run)
-- [Deployment](#-deployment)
-- [Key Concepts & Interview Topics](#-key-concepts--interview-topics)
+- **Authentication:** User registration and login with bcrypt password hashing.
+- **Video and audio calls:** Peer-to-peer communication using WebRTC.
+- **Group meetings:** Multiple participants connected through a mesh topology.
+- **Screen sharing:** Share your screen or application window.
+- **Real-time chat:** Exchange messages with other meeting participants.
+- **Participant identification:** Display names within meeting rooms.
+- **Meeting history:** Store and retrieve a user's meeting activity.
+- **Unread notifications:** Live unread message count in the chat interface.
+- **Responsive UI:** Custom landing page, authentication, dashboard and meeting room.
 
----
+## Tech Stack
 
-## ✨ Features
-
-| Category | Feature |
+| Layer | Technologies |
 |---|---|
-| **Authentication** | User registration & login with bcrypt password hashing and token-based sessions |
-| **Video Calling** | Peer-to-peer video/audio via WebRTC with STUN server (Google) |
-| **Multi-party Calls** | Mesh topology — each participant connects to every other participant |
-| **Screen Sharing** | Share entire screen or application window via `getDisplayMedia` API |
-| **Real-time Chat** | In-call text messaging broadcast to all room participants via Socket.IO |
-| **Meeting History** | Persistent log of all meetings a user has joined (stored in MongoDB) |
-| **Unread Badge** | Live notification badge on chat icon showing unread message count |
-| **Responsive UI** | Fully responsive across desktop, tablet, and mobile breakpoints |
-| **Modern Design** | Dark glassmorphism theme with gradient accents and micro-animations |
+| Frontend | React 19, Vite 7, React Router 7 |
+| UI | Material UI 7, Emotion, CSS Modules |
+| Backend | Node.js, Express 5 |
+| Real-time communication | Socket.IO 4, WebRTC |
+| Database | MongoDB Atlas, Mongoose 9 |
+| Authentication | bcrypt, Node.js crypto |
+| HTTP requests | Axios |
+| Development tools | ESLint, Nodemon |
 
----
+## Architecture
 
-## 🛠 Tech Stack
+MeetFlow follows a client-server architecture.
 
-### Frontend
-| Technology | Purpose |
-|---|---|
-| **React 19** | Component-based UI library |
-| **Vite 7** | Build tool & dev server with HMR (Hot Module Replacement) |
-| **React Router DOM v7** | Client-side routing & navigation |
-| **Material UI (MUI) v7** | Pre-built UI components (TextField, Button, Badge, IconButton, Snackbar) |
-| **Emotion** | CSS-in-JS engine used by MUI (`@emotion/react`, `@emotion/styled`) |
-| **Axios** | Promise-based HTTP client for REST API calls |
-| **Socket.IO Client** | WebSocket client for real-time bidirectional communication |
-| **WebRTC (Browser API)** | Peer-to-peer media streaming (video, audio, screen share) |
-| **CSS Modules** | Scoped CSS for the video meeting component |
-| **Vanilla CSS** | Global styles for all other pages |
-| **Vercel Speed Insights** | Performance monitoring in production |
+- **React frontend:** Handles UI, navigation, authentication state, meeting controls and media rendering.
+- **Express backend:** Provides REST API endpoints for authentication and meeting history.
+- **Socket.IO:** Handles room coordination, WebRTC signaling and real-time messaging.
+- **WebRTC:** Establishes peer-to-peer audio, video and screen-sharing connections.
+- **MongoDB Atlas:** Stores user accounts, session tokens and meeting history.
 
-### Backend
-| Technology | Purpose |
-|---|---|
-| **Node.js** | JavaScript runtime for server-side logic |
-| **Express 5** | Web framework for REST API routing & middleware |
-| **Socket.IO** | WebSocket server for real-time signaling & chat |
-| **MongoDB Atlas** | Cloud-hosted NoSQL database |
-| **Mongoose 8** | ODM (Object Data Modeling) for MongoDB schema & queries |
-| **bcrypt** | Password hashing with salt rounds (10 rounds) |
-| **crypto** | Node.js built-in module for generating random session tokens |
-| **dotenv** | Environment variable management from `.env` file |
-| **CORS** | Cross-Origin Resource Sharing middleware |
-| **http-status** | HTTP status code constants for clean response handling |
-| **nodemon** | Auto-restart dev server on file changes |
+### Communication Flow
 
+~~~text
+                 MEETFLOW CLIENT
+                 (React + Vite)
+                       |
+            +----------+----------+
+            |                     |
+         REST API              Socket.IO
+            |                     |
+            v                     v
+      Express Server        Socket.IO Server
+            |                     |
+            v                     |
+       MongoDB Atlas              |
+                                  |
+                         Signaling information
+                         (SDP and ICE candidates)
+                                  |
+                      +-----------+-----------+
+                      |                       |
+                    Peer A                  Peer B
+                      <------ WebRTC -------->
+                       Direct media streams
+~~~
 
-### Application Interface 
-<p align="center">
-  <img width="924" height="519" alt="Application Interface" src="https://github.com/user-attachments/assets/dbf133f2-8ac6-46d4-88bb-c901e54c6763" />
-</p>
----
+Socket.IO handles signaling and messaging. Actual audio and video streams are transmitted directly between peers using WebRTC.
 
-## 🏗 Architecture Overview
+### WebRTC Connection Model
 
-```
-┌──────────────────────────────────────────────────────────┐
-│                      CLIENT (React + Vite)               │
-│                                                          │
-│  Landing ──► Auth ──► Home ──► Video Meeting Room        │
-│                                   │                      │
-│              ┌────────────────────┼──────────────┐       │
-│              │  WebRTC Peer       │  Socket.IO   │       │
-│              │  Connections       │  Client      │       │
-│              │  (P2P Media)       │  (Signaling  │       │
-│              │                    │   + Chat)    │       │
-│              └────────┬───────────┼──────────────┘       │
-└───────────────────────│───────────│───────────────────────┘
-                        │           │
-            Media Streams (P2P)     │ WebSocket
-                        │           │
-                        │    ┌──────▼──────────────────────┐
-                        │    │   SERVER (Node + Express)    │
-                        │    │                              │
-                        │    │  REST API ◄──► MongoDB Atlas │
-                        │    │  (Auth, History)             │
-                        │    │                              │
-                        │    │  Socket.IO Server            │
-                        │    │  (Signaling + Chat Relay)    │
-                        │    └─────────────────────────────┘
-                        │
-              ┌─────────▼─────────┐
-              │  STUN Server      │
-              │  (Google Public)  │
-              │  stun.l.google.   │
-              │  com:19302        │
-              └───────────────────┘
-```
+MeetFlow currently uses a **mesh topology**, where each participant establishes a separate peer connection with every other participant.
 
-**Key Architectural Decisions:**
-- **Mesh Topology** for WebRTC: Every peer connects directly to every other peer. Suitable for small-to-medium group calls (2–6 participants).
-- **Socket.IO as Signaling Server**: Handles SDP offer/answer exchange and ICE candidate relay — not for media transfer.
-- **Token-based Authentication**: No JWT — uses `crypto.randomBytes()` to generate a random hex token stored in the database.
-- **Monorepo Structure**: Frontend and backend live in the same repository with a shared `.env` file at the root.
+For `N` participants, the total number of peer connections is:
 
----
+~~~text
+N × (N - 1) / 2
+~~~
 
-## 📁 Project Structure
+The application uses:
 
-```
-video-conferencing/
-├── .env                          # Environment variables (DB credentials)
-├── .gitignore
-├── README.md
-│
+- `RTCPeerConnection` for peer connections.
+- SDP offers and answers for session negotiation.
+- ICE candidates for discovering network paths.
+- Google's public STUN server for NAT traversal.
+- `getUserMedia()` for camera and microphone access.
+- `getDisplayMedia()` for screen capture.
+
+A TURN server is not currently configured. Some restrictive network environments may therefore prevent direct peer-to-peer connections.
+
+## Project Structure
+
+~~~text
+MeetFlow/
 ├── backend/
-│   ├── package.json              # Backend dependencies & scripts
 │   └── src/
-│       ├── app.js                # Express server entry point, MongoDB connection, Socket.IO init
+│       ├── app.js
 │       ├── controllers/
-│       │   ├── user.controller.js    # Auth logic: login, register, history CRUD
-│       │   └── socketManager.js      # Socket.IO event handlers (signaling, chat, room mgmt)
+│       │   ├── user.controller.js
+│       │   └── socketManager.js
 │       ├── models/
-│       │   ├── user.model.js         # Mongoose User schema (name, username, password, token)
-│       │   └── meeting.model.js      # Mongoose Meeting schema (user_id, meetingCode, date)
+│       │   ├── user.model.js
+│       │   └── meeting.model.js
 │       └── routes/
-│           └── users.routes.js       # REST API route definitions
+│           └── users.routes.js
 │
-└── frontend/
-    ├── package.json              # Frontend dependencies & scripts
-    ├── vite.config.js            # Vite build configuration
-    ├── index.html                # HTML entry point
-    ├── public/                   # Static assets (background.jpg, group.png)
-    └── src/
-        ├── main.jsx              # React DOM render entry point (StrictMode)
-        ├── App.jsx               # Root component: Router, AuthProvider, AppTheme, Routes
-        ├── App.css               # Global styles for all pages (landing, auth, home, history, lobby)
-        ├── index.css             # CSS reset (margin, padding, box-sizing)
-        ├── environment.js        # Server URL toggle (production vs localhost)
-        ├── contexts/
-        │   └── AuthContext.jsx   # React Context for auth state & API methods
-        ├── utils/
-        │   └── withAuth.jsx      # HOC (Higher-Order Component) for route protection
-        ├── shared-theme/
-        │   └── AppTheme.jsx      # MUI ThemeProvider with custom palette
-        ├── pages/
-        │   ├── landing.jsx       # Public landing page
-        │   ├── authentication.jsx # Login/Register form
-        │   ├── home.jsx          # Dashboard: enter meeting code to join
-        │   ├── history.jsx       # View past meeting history
-        │   └── VideoMeet.jsx     # Core video meeting: WebRTC, Socket.IO, chat, controls
-        ├── styles/
-        │   └── videoComponent.module.css  # CSS Module for video meeting room
-        └── assets/
-            ├── logo.png          # App logo image
-            └── react.svg         # React logo
-```
+├── frontend/
+│   ├── public/
+│   │   ├── background.jpg
+│   │   └── group.png
+│   └── src/
+│       ├── App.jsx
+│       ├── App.css
+│       ├── index.css
+│       ├── environment.js
+│       ├── contexts/
+│       │   └── AuthContext.jsx
+│       ├── pages/
+│       │   ├── landing.jsx
+│       │   ├── authentication.jsx
+│       │   ├── home.jsx
+│       │   ├── history.jsx
+│       │   └── VideoMeet.jsx
+│       ├── shared-theme/
+│       ├── styles/
+│       │   └── videoComponent.module.css
+│       └── utils/
+│           └── withAuth.jsx
+│
+├── .env
+├── .gitignore
+└── README.md
+~~~
 
----
-
-## 🔄 Application Flow
-
-### User Journey (Step-by-Step)
-
-```
-1. Landing Page (/)
-   │  User sees hero section with "Get Started" CTA
-   │
-   ├──► "Sign In" / "Register" / "Get Started"
-   │
-2. Authentication Page (/auth)
-   │  Toggle between Sign In (formState=0) and Sign Up (formState=1)
-   │  ├── Register: POST /api/v1/users/register → bcrypt hash → save to MongoDB
-   │  └── Login: POST /api/v1/users/login → bcrypt compare → generate token → save to DB
-   │       └── Token stored in localStorage("token")
-   │
-3. Home Page (/home)  [Protected by withAuth HOC]
-   │  User enters a meeting code (any string) and clicks "Join"
-   │  ├── POST /api/v1/users/add_to_activity → saves meeting to history
-   │  └── Navigate to /:meetingCode
-   │
-4. Video Meeting Room (/:url)
-   │  ├── Lobby: Enter display name → click "Connect"
-   │  │   └── Camera preview shown via getUserMedia()
-   │  │
-   │  └── Meeting Room:
-   │      ├── Socket.IO connects → emits "join-call" with room URL
-   │      ├── WebRTC peer connections created for each participant
-   │      ├── SDP offer/answer exchanged via Socket.IO signaling
-   │      ├── ICE candidates exchanged for NAT traversal
-   │      ├── Media streams rendered in video elements
-   │      ├── Controls: Toggle video, audio, screen share, end call
-   │      └── Chat: Real-time messaging via Socket.IO broadcast
-   │
-5. History Page (/history)  [No auth guard — but data requires valid token]
-   │  GET /api/v1/users/get_all_activity?token=xxx
-   │  └── Displays all past meetings with code + date
-```
-
----
-
-## 🔗 WebRTC Signaling Flow
-
-This is the most critical and interview-relevant section. WebRTC requires a signaling mechanism to exchange connection metadata before peers can communicate directly.
-
-### Step-by-Step Peer Connection
-
-```
-Peer A (Joiner)                    Server (Socket.IO)                 Peer B (Existing)
-     │                                    │                                   │
-     │──── "join-call" (room URL) ───────►│                                   │
-     │                                    │──── "user-joined" (A.id, all) ───►│
-     │                                    │◄─── "user-joined" (A.id, all) ────│
-     │◄─── "user-joined" (A.id, all) ─────│                                   │
-     │                                    │                                   │
-     │  [Create RTCPeerConnection for B]  │  [Create RTCPeerConnection for A] │
-     │  [Add local stream to connection]  │  [Add local stream to connection] │
-     │                                    │                                   │
-     │── createOffer() ──►                │                                   │
-     │── setLocalDescription(offer) ──►   │                                   │
-     │── "signal" (B.id, {sdp: offer}) ──►│                                   │
-     │                                    │── "signal" (A.id, {sdp: offer}) ─►│
-     │                                    │                                   │
-     │                                    │  [setRemoteDescription(offer)]    │
-     │                                    │  [createAnswer()]                 │
-     │                                    │  [setLocalDescription(answer)]    │
-     │                                    │◄─ "signal" (A.id, {sdp: answer}) ─│
-     │◄── "signal" (B.id, {sdp: answer}) ─│                                   │
-     │                                    │                                   │
-     │  [setRemoteDescription(answer)]    │                                   │
-     │                                    │                                   │
-     │── "signal" (B.id, {ice: cand}) ───►│── "signal" (A.id, {ice: cand}) ─►│
-     │◄── "signal" (B.id, {ice: cand}) ───│◄─ "signal" (A.id, {ice: cand}) ──│
-     │                                    │                                   │
-     │◄══════════ Direct P2P Media Stream (Video/Audio) ═════════════════════►│
-```
-
-### Key WebRTC Concepts Used
-
-| Concept | Implementation |
-|---|---|
-| **RTCPeerConnection** | Created per remote peer in `connections{}` object |
-| **SDP (Session Description Protocol)** | Exchanged as JSON via Socket.IO `"signal"` event |
-| **ICE Candidates** | Gathered via `onicecandidate` callback, relayed through server |
-| **STUN Server** | Google's public STUN: `stun:stun.l.google.com:19302` — discovers public IP for NAT traversal |
-| **MediaStream API** | `getUserMedia()` for camera/mic, `getDisplayMedia()` for screen share |
-| **Black Silence Fallback** | When no media available, creates a black video canvas + silent audio track as placeholder |
-| **Mesh Topology** | Each peer has a direct connection to every other peer (N×(N-1)/2 connections) |
-
----
-
-## ⚙ Backend Deep Dive
-
-### Entry Point: `app.js`
-
-1. Loads environment variables from root `.env` via `dotenv`
-2. Creates Express app with CORS, JSON body parser (40KB limit)
-3. Creates HTTP server and attaches Socket.IO with `connectToSocket()`
-4. Mounts REST routes at `/api/v1/users`
-5. Connects to MongoDB Atlas using connection string from env vars
-6. Starts server on port 8080
-
-### Socket Manager: `socketManager.js`
-
-Manages three in-memory data structures:
-- **`connections{}`**: Maps room URL → array of socket IDs (tracks who is in which room)
-- **`messages{}`**: Maps room URL → array of chat messages (persists chat for late joiners)
-- **`timeOnline{}`**: Maps socket ID → connection timestamp (tracks session duration)
-
-**Events handled:**
-| Event | Direction | Purpose |
-|---|---|---|
-| `join-call` | Client → Server | Add socket to room, notify all peers, send existing chat history |
-| `signal` | Client → Server → Client | Relay SDP/ICE to target peer |
-| `chat-message` | Client → Server → All Clients | Broadcast chat message to room |
-| `disconnect` | Automatic | Remove socket from room, notify peers, cleanup |
-
-### User Controller: `user.controller.js`
-
-| Function | Method | Endpoint | Logic |
-|---|---|---|---|
-| `register` | POST | `/register` | Validate fields → check duplicate username → hash password (bcrypt, 10 rounds) → save to DB |
-| `login` | POST | `/login` | Find user → bcrypt.compare password → generate 20-byte hex token → save token → return token |
-| `addToHistory` | POST | `/add_to_activity` | Find user by token → create Meeting document → save |
-| `getuserHistory` | GET | `/get_all_activity` | Find user by token → find all meetings by username → return |
-
----
-
-## 🖥 Frontend Deep Dive
-
-### Routing (`App.jsx`)
-
-| Path | Component | Protected | Description |
-|---|---|---|---|
-| `/` | `LandingPage` | No | Public marketing/landing page |
-| `/auth` | `AuthenticationPage` | No | Login & registration form |
-| `/home` | `HomeComponent` | **Yes** (`withAuth`) | Dashboard to join meetings |
-| `/history` | `History` | No (data protected) | View past meeting history |
-| `/:url` | `VideoMeetComponent` | No | Video meeting room (dynamic route) |
-
-### State Management
-
-- **React Context API** (`AuthContext`): Provides `handleLogin`, `handleRegister`, `addToUserHistory`, `getHistoryOfuser` to all child components
-- **localStorage**: Stores authentication token (`"token"` key)
-- **Component-level `useState`**: Used extensively for form state, media toggles, chat messages, video streams
-
-### Higher-Order Component: `withAuth`
-
-```javascript
-// Pattern: HOC (Higher-Order Component) for route protection
-const withAuth = (WrappedComponent) => {
-    const AuthComponent = (props) => {
-        // Check localStorage for token
-        // If absent → redirect to /auth
-        // If present → render WrappedComponent
-    }
-    return AuthComponent;
-}
-```
-
-This is a classic React pattern for protecting routes without middleware. It wraps `HomeComponent` to ensure only authenticated users access the dashboard.
-
-### MUI Theming (`AppTheme.jsx`)
-
-Uses MUI's `createTheme` + `ThemeProvider` to define a custom palette:
-- Primary: `#1976d2` (blue)
-- Secondary: `#dc004e` (pink)
-- Mode: `light` (default)
-
-The dark theme is achieved through custom CSS rather than MUI's dark mode.
-
-### Video Meeting Component (`VideoMeet.jsx`)
-
-The most complex component. Key lifecycle:
-
-1. **Mount**: `getPermissions()` → requests camera, mic, screen share permissions
-2. **Lobby**: Shows username input + video preview
-3. **Connect**: `connect()` → `getMedia()` → `connectToSocketServer()`
-4. **Socket Events**: Listens for `user-joined`, `user-left`, `signal`, `chat-message`
-5. **Peer Connections**: Creates `RTCPeerConnection` for each peer, exchanges SDP/ICE
-6. **Media Controls**: Toggle video/audio/screen with state → `useEffect` triggers `getUserMedia`/`getDisplayMedia`
-7. **Chat**: Sends via socket, receives via listener, displays with unread badge
-8. **Cleanup**: `handleEndCall()` stops all tracks, navigates to `/home`
-
----
-
-## 🗄 Database Schema
-
-### User Collection
-```javascript
-{
-  name:     { type: String, required: true },          // Display name
-  username: { type: String, required: true, unique: true }, // Login identifier
-  password: { type: String, required: true },          // bcrypt hashed
-  token:    { type: String }                           // Session token (nullable)
-}
-```
-
-### Meeting Collection
-```javascript
-{
-  user_id:     { type: String },                       // Username of the participant
-  meetingCode: { type: String, required: true },       // Room identifier
-  date:        { type: Date, default: Date.now, required: true } // Auto-timestamped
-}
-```
-
----
-
-## 📡 API Endpoints
-
-| Method | Endpoint | Body / Query | Response | Description |
-|---|---|---|---|---|
-| POST | `/api/v1/users/register` | `{ name, username, password }` | `201 Created` | Register new user |
-| POST | `/api/v1/users/login` | `{ username, password }` | `200 OK` + `{ token }` | Authenticate user |
-| POST | `/api/v1/users/add_to_activity` | `{ token, meeting_code }` | `201 Created` | Log meeting to history |
-| GET | `/api/v1/users/get_all_activity` | `?token=xxx` | `200 OK` + `[meetings]` | Fetch user's meeting history |
-
----
-
-## 📨 Socket.IO Events
-
-| Event | Direction | Payload | Purpose |
-|---|---|---|---|
-| `join-call` | Client → Server | `path` (room URL) | Join a meeting room |
-| `user-joined` | Server → All Clients | `socketId, clientsList` | Notify room of new participant |
-| `user-left` | Server → All Clients | `socketId` | Notify room of departure |
-| `signal` | Client ↔ Server ↔ Client | `toId, message` (JSON SDP/ICE) | WebRTC signaling relay |
-| `chat-message` | Client → Server → All | `data, sender` | Broadcast chat message |
-
----
-
-## 🔐 Authentication Mechanism
-
-```
-Register Flow:
-Client → POST /register { name, username, password }
-Server → Check if username exists → bcrypt.hash(password, 10) → Save User → 201
-
-Login Flow:
-Client → POST /login { username, password }
-Server → Find user → bcrypt.compare(password, hash) → crypto.randomBytes(20).toString('hex')
-       → Save token to user document → Return { token }
-Client → localStorage.setItem("token", token) → Navigate to /home
-
-Protected Route Access:
-withAuth HOC → Check localStorage.getItem("token") → If null → redirect /auth
-
-API Authorization:
-Client sends token in request body/query → Server finds user by token → Performs action
-```
-
-**Note**: This is NOT JWT-based. The token is a random string stored in the database. Each login generates a new token, effectively invalidating previous sessions.
-
----
-
-## 🌍 Environment Configuration
-
-### `.env` (Root level — shared by backend)
-```env
-DB_USER=<mongodb_atlas_username>
-DB_PASSWORD=<mongodb_atlas_password>
-DB_CLUSTER=<cluster_hostname>   # e.g., cluster0.xxxxx.mongodb.net
-DB_NAME=<database_name>
-```
-
-### `frontend/src/environment.js`
-```javascript
-let IS_PROD = false;  // Toggle for production/development
-
-const server = IS_PROD
-  ? "https://your-production-url.com"
-  : "http://localhost:8080";
-```
-
----
-
-## 🚀 How to Run
+## Getting Started
 
 ### Prerequisites
-- **Node.js** v18+ installed
-- **MongoDB Atlas** account with a cluster and database user configured
-- **Git** (optional)
 
-### 1. Clone & Configure
-```bash
-git clone <repo-url>
-cd "video conferencing"
-```
+- Node.js 22 or a compatible modern release.
+- npm.
+- MongoDB Atlas account with a database deployment.
+- A modern browser with camera and microphone support.
+
+### 1. Clone the repository
+
+~~~bash
+git clone https://github.com/himanshu10667/MeetFlow.git
+cd MeetFlow
+~~~
+
+### 2. Configure environment variables
 
 Create a `.env` file in the project root:
-```env
-DB_USER=your_db_username
-DB_PASSWORD=your_db_password
-DB_CLUSTER=cluster0.xxxxx.mongodb.net
-DB_NAME=myDatabase
-```
 
-### 2. Start Backend
-```bash
-cd backend
-npm install
-node src/app.js        # or: npx nodemon src/app.js
-```
-Backend runs on **http://localhost:8080**
+~~~env
+DB_USER=your_mongodb_username
+DB_PASSWORD=your_mongodb_password
+DB_CLUSTER=your_cluster_hostname
+DB_NAME=meetflow
+~~~
 
-### 3. Start Frontend
-```bash
-cd frontend
-npm install
-npm run dev
-```
-Frontend runs on **http://localhost:5173**
+Replace the placeholder values with your MongoDB Atlas credentials and cluster hostname.
 
-### 4. Open in Browser
-Navigate to `http://localhost:5173` — you'll see the landing page.
+The cluster hostname has the following format:
 
-> **Note (Windows)**: If you get a PowerShell execution policy error, run:
-> ```powershell
-> Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned
-> ```
+~~~text
+cluster0.xxxxx.mongodb.net
+~~~
 
----
+Keep your `.env` file private. Never commit database credentials to GitHub.
 
-## 🌐 Deployment
+### 3. Install backend dependencies
 
-- **Frontend**: Deployable on **Vercel** (Vite builds to static files). Toggle `IS_PROD = true` in `environment.js` and set the production server URL.
-- **Backend**: Deployable on **Render**, **Railway**, or any Node.js hosting. Set environment variables on the platform.
-- The project includes `@vercel/speed-insights` for production performance monitoring.
-- Backend supports `pm2` for process management in production (`npm run prod`).
+~~~bash
+npm install --prefix backend
+~~~
 
----
+### 4. Install frontend dependencies
 
-## 🎓 Key Concepts & Interview Topics
+~~~bash
+npm install --prefix frontend
+~~~
 
-### WebRTC
-- **What is WebRTC?** Browser API for peer-to-peer real-time communication (video, audio, data) without plugins.
-- **What is SDP?** Session Description Protocol — describes media capabilities, codecs, and connection info exchanged between peers.
-- **What is ICE?** Interactive Connectivity Establishment — framework for finding the best path between peers (direct, STUN, TURN).
-- **STUN vs TURN**: STUN discovers public IP (lightweight). TURN relays media through server when direct connection fails (bandwidth-heavy).
-- **Mesh vs SFU vs MCU**: This project uses **Mesh** (peer-to-peer). SFU (Selective Forwarding Unit) routes streams through a server. MCU mixes streams server-side.
-- **Why does mesh not scale?** Each peer needs N-1 upload streams. For 6 users = 30 connections total. SFU solves this.
-- **`onicecandidate`**: Fired when the ICE agent finds a new candidate. Must be relayed to the remote peer.
-- **`onaddstream`** (deprecated but used): Fired when a remote peer adds a media stream to the connection.
-- **Offer/Answer Model**: Caller creates offer → sets local description → sends to callee → callee sets remote description → creates answer → sends back.
+### 5. Start the backend
 
-### Socket.IO
-- **Why Socket.IO over raw WebSockets?** Automatic reconnection, fallback to HTTP long-polling, room/namespace support, event-based API.
-- **Why not use Socket.IO for media?** WebSocket is TCP-based (reliable but slow). WebRTC uses UDP (fast, tolerates packet loss) — critical for real-time media.
-- **Rooms**: This project uses the meeting URL as a room identifier in the `connections{}` map.
+From the project root:
 
-### React Patterns
-- **Context API**: Global state without prop drilling. Used for auth state across all components.
-- **Higher-Order Components (HOC)**: `withAuth` wraps components to add auth checking. Classic pattern before hooks.
-- **Controlled Components**: All form inputs use `value` + `onChange` pattern (controlled by React state).
-- **`useRef`**: Used for Socket.IO ref, video elements, and mutable values that shouldn't trigger re-renders.
-- **`useEffect` with dependencies**: Media toggles (`audio`, `video`, `screen`) trigger effects to call `getUserMedia`/`getDisplayMedia`.
-- **CSS Modules**: `videoComponent.module.css` provides scoped class names (e.g., `styles.meetVideoContainer`) to avoid global CSS collisions.
+~~~bash
+npm run dev --prefix backend
+~~~
 
-### Node.js / Express
-- **ES Modules**: Backend uses `"type": "module"` with `import/export` syntax instead of CommonJS `require()`.
-- **`__dirname` in ES Modules**: Not available natively — reconstructed using `fileURLToPath(import.meta.url)`.
-- **Middleware chain**: `cors()` → `express.json()` → `express.urlencoded()` → route handlers.
-- **MVC Pattern**: Models (Mongoose schemas) → Controllers (business logic) → Routes (endpoint mapping).
+The backend runs on port `8080` by default.
 
-### MongoDB / Mongoose
-- **ODM**: Mongoose maps JavaScript objects to MongoDB documents with schema validation.
-- **`unique: true`**: Enforces uniqueness at the database level (creates a unique index on `username`).
-- **`default: Date.now`**: Auto-populates the `date` field when a meeting document is created.
-- **Atlas Connection String**: Uses SRV record format (`mongodb+srv://`) for DNS-based cluster discovery.
+### 6. Start the frontend
 
-### Security
-- **bcrypt**: Adaptive hashing with salt. 10 rounds = ~10 hashes/sec (intentionally slow to resist brute force).
-- **crypto.randomBytes**: Cryptographically secure random token generation (20 bytes = 40 hex chars).
-- **CORS**: Configured with `origin: "*"` (permissive — should be restricted in production).
-- **Input Validation**: Server-side checks for required fields before database operations.
-- **No JWT**: Simpler token approach — token is stored in DB and looked up per request.
+Open another terminal in the project root:
 
-### CSS / Design
-- **Glassmorphism**: Semi-transparent backgrounds + `backdrop-filter: blur()` for frosted glass effect.
-- **CSS `clamp()`**: Fluid typography that scales between a min and max value based on viewport width.
-- **CSS Modules vs Global CSS**: Modules for component-scoped styles (video room), global CSS for page layouts.
-- **`@keyframes`**: `fadeIn` and `slideInRight` entrance animations used across all pages.
-- **Media Queries**: Breakpoints at 968px (tablet), 768px/600px (mobile), 480px (small mobile).
-- **`transform: scaleX(-1)`**: Mirrors the local video for a natural selfie-cam experience.
+~~~bash
+npm run dev --prefix frontend
+~~~
 
-### Build Tooling
-- **Vite**: Uses native ES modules in development for instant HMR. Rollup for production bundling.
-- **nodemon**: Watches for file changes and auto-restarts the Node.js server during development.
-- **ESLint**: Configured with React hooks and React Refresh plugins for code quality.
+Vite normally starts at:
 
----
+~~~text
+http://localhost:5173
+~~~
 
-## 📋 Potential Interview Questions
+Open the URL printed by Vite in your browser.
 
-1. **Explain the complete flow from a user clicking "Join" to seeing remote video.**
-2. **What is the difference between STUN and TURN servers? Why do you only use STUN?**
-3. **Why can't you use Socket.IO for video streaming directly?**
-4. **What happens when a third user joins an existing 2-person call?**
-5. **How does the mesh topology work and what are its limitations?**
-6. **How is the authentication implemented? Why not JWT?**
-7. **What is the purpose of the `blackSilence()` function?**
-8. **How does screen sharing work under the hood?**
-9. **What is the role of ICE candidates in establishing a WebRTC connection?**
-10. **How would you scale this app to support 100+ participants?** (Answer: Replace mesh with SFU like mediasoup/Janus)
-11. **What is `onicecandidate` and why is it important?**
-12. **Explain the SDP offer/answer model.**
-13. **What is the purpose of `useRef` vs `useState` in the video component?**
-14. **How does the HOC pattern (`withAuth`) work for route protection?**
-15. **What is the Context API and how is it used here instead of Redux?**
+### Local Network Testing
 
----
+The frontend development configuration uses the browser's hostname to connect to the backend on port `8080`.
 
-## 📄 License
+To test from another device, ensure both devices are on a reachable network and the required ports are accessible.
+
+Camera and microphone access generally require HTTPS or localhost. Use a secure development setup when testing from another device if your browser blocks media permissions.
+
+## API Reference
+
+The REST API is mounted at:
+
+~~~text
+/api/v1/users
+~~~
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| POST | `/register` | Register a new user |
+| POST | `/login` | Authenticate an existing user |
+| POST | `/add_to_activity` | Add a meeting to user history |
+| GET | `/get_all_activity` | Retrieve meeting history |
+
+### Example Request Payloads
+
+**Register**
+
+~~~json
+{
+  "name": "Alex",
+  "username": "alex",
+  "password": "your-password"
+}
+~~~
+
+**Login**
+
+~~~json
+{
+  "username": "alex",
+  "password": "your-password"
+}
+~~~
+
+**Add meeting to history**
+
+~~~json
+{
+  "token": "your-session-token",
+  "meeting_code": "meeting-room-id"
+}
+~~~
+
+**Retrieve meeting history**
+
+~~~text
+GET /api/v1/users/get_all_activity?token=your-session-token
+~~~
+
+## Socket.IO Events
+
+Socket.IO coordinates meeting rooms, WebRTC signaling and real-time chat.
+
+| Event | Direction | Purpose |
+|---|---|---|
+| `join-call` | Client → Server | Join a meeting room with a display name |
+| `user-joined` | Server → Client | Notify participants about room membership |
+| `user-left` | Server → Client | Notify participants when someone leaves |
+| `signal` | Client ↔ Server ↔ Client | Relay WebRTC SDP and ICE information |
+| `chat-message` | Client ↔ Server | Send and receive meeting messages |
+| `screen-share-stopped` | Client → Server → Room | Notify other participants when screen sharing stops |
+| `disconnect` | Client → Server | Handle socket disconnection and room cleanup |
+
+### Room Management
+
+The Socket.IO server maintains in-memory data structures for:
+
+- **Connections:** Tracks socket IDs belonging to each meeting room.
+- **Participant names:** Maps participant socket IDs to their display names.
+- **Messages:** Temporarily stores chat messages for participants joining an active room.
+
+When a participant leaves, the server notifies the remaining participants and updates room membership. When the room becomes empty, its in-memory data is cleaned up.
+
+Chat messages are not permanently stored in MongoDB.
+
+## Authentication
+
+MeetFlow uses bcrypt for password hashing and a custom database-backed session-token mechanism.
+
+### Registration Flow
+
+1. The client submits a name, username and password.
+2. The backend checks whether the username already exists.
+3. The password is hashed using bcrypt with 10 salt rounds.
+4. A random session token is generated using Node.js `crypto`.
+5. The user record is saved in MongoDB.
+
+### Login Flow
+
+1. The backend finds the user using their username.
+2. bcrypt compares the submitted password with the stored password hash.
+3. A new random token is generated after successful authentication.
+4. The token is saved in the user's database record and returned to the client.
+
+**Important:** Authentication is not JWT-based. MeetFlow uses random tokens stored in MongoDB and supplied with relevant API requests.
+
+## Database Models
+
+### User Collection
+
+| Field | Type | Description |
+|---|---|---|
+| `name` | String | User's display name |
+| `username` | String | Unique login identifier |
+| `password` | String | bcrypt password hash |
+| `token` | String | Session token |
+
+### Meeting Collection
+
+| Field | Type | Description |
+|---|---|---|
+| `user_id` | String | Username associated with the meeting |
+| `meetingCode` | String | Meeting room identifier |
+| `date` | Date | Meeting activity timestamp |
+
+## Production Build
+
+Build the frontend:
+
+~~~bash
+npm run build --prefix frontend
+~~~
+
+The production files are generated in:
+
+~~~text
+frontend/dist/
+~~~
+
+The backend is configured to serve these static files.
+
+In production, the frontend uses the current page origin as its backend URL. This allows the frontend, REST API and Socket.IO server to operate on the same domain.
+
+Start the backend:
+
+~~~bash
+npm start --prefix backend
+~~~
+
+## Deployment
+
+MeetFlow is structured for deployment as a single Node.js web service, for example on Render, with MongoDB Atlas as its database.
+
+Suggested Render configuration:
+
+| Setting | Value |
+|---|---|
+| Runtime | Node |
+| Root directory | Leave blank |
+| Build command | `npm install --prefix backend && npm install --prefix frontend && npm run build --prefix frontend` |
+| Start command | `npm start --prefix backend` |
+
+Configure the following environment variables in the hosting provider's dashboard:
+
+- `DB_USER`
+- `DB_PASSWORD`
+- `DB_CLUSTER`
+- `DB_NAME`
+
+The hosting platform supplies the `PORT` environment variable.
+
+The deployment should be tested before adding a live application URL to this README.
+
+## Current Limitations
+
+- **Mesh scalability:** Every participant maintains a connection to every other participant. This becomes resource-intensive as meeting size increases.
+- **No TURN server:** Direct peer-to-peer connectivity may fail on restrictive networks.
+- **Temporary chat storage:** Chat messages exist in server memory and are lost when the server restarts or the room is cleaned up.
+- **Session management:** Authentication uses custom database-backed tokens rather than a dedicated JWT or session-management framework.
+
+## Future Improvements
+
+- Add TURN server support for improved connectivity across restrictive networks.
+- Introduce an SFU architecture for larger meetings.
+- Persist meeting chat and support chat history.
+- Improve session expiry and token invalidation.
+- Add automated tests and stronger request validation.
+- Improve production monitoring and performance optimization.
+
+## License
 
 ISC
 
 ---
 
-*Built with ❤️ using React, Node.js, WebRTC, and Socket.IO*
+**MeetFlow — Meet better. Work closer.**
