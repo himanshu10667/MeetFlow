@@ -1,7 +1,7 @@
 import { User } from "../models/user.model.js";
 import httpStatus from "http-status";
 import bcrypt, { hash } from 'bcrypt';
-import crypto from 'crypto';
+import crypto from 'node:crypto';
 import { Meeting } from "../models/meeting.model.js";
 
 const login = async (req, res) => {
